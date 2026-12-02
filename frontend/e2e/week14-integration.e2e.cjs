@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- 실행 환경의 playwright를 쓰는 Node 스크립트(CommonJS) */
 // 14주차 통합 E2E 16개 시나리오 (#87). 실제 Frontend + Backend + PostgreSQL, 시드 데이터(docs/week14-verification.md §3) 필요.
 // AI 시나리오(15·16)는 응답에 "[STUB]"이 들어 있는 로컬 Stub LLM 실행기를 전제로 한다(실제 API 아님).
+// E2E_AI_MODE=off이면 AI 비활성 운영 상태로 보고 "준비 중" 영역과 요청 없음을 확인한다(#91).
 // E2E_APP E2E_EMAIL E2E_PASSWORD E2E_PROJECT E2E_UPLOAD_PDF E2E_OUT node frontend/e2e/week14-integration.e2e.cjs
 const { chromium } = require("playwright");
 const fs = require("fs");
@@ -119,22 +120,45 @@ let page;
     }
     assert((await p.locator("canvas").count()) > 0, "viewer missing after loops"); return "5회 왕복";
   });
-  await scenario(15, "AI 문서 요약 (Stub)", async () => {
-    await p.goto(`${APP}/projects/${P}?tab=settings`); await p.waitForTimeout(1500);
-    const settingsTab = p.getByRole("tab", { name: "설정" }); if (await settingsTab.count()) await settingsTab.click();
-    const on = p.getByRole("button", { name: "AI 기능 켜기" });
-    if (await on.count()) { assert(await on.isDisabled(), "enable must need consent"); await p.getByLabel(/외부 AI 서비스로 전송된다는 점/).check(); await on.click(); await p.getByRole("button", { name: "AI 기능 끄기" }).waitFor(); }
-    await shot("15a-ai-settings");
-    await p.goto(`${APP}/projects/${P}/documents/${authoredId}?v=2`); await p.getByRole("tab", { name: "AI 요약" }).click();
-    const make = p.getByRole("button", { name: "AI 요약 만들기" }); if (await make.count()) await make.click();
-    await p.getByText(/\[STUB\] 직접 작성한 회의록/).waitFor({ timeout: 60000 }); await shot("15-ai-summary"); return "Stub 응답 표시(실제 API 아님)";
-  });
-  await scenario(16, "AI 변경사항 요약 (Stub)", async () => {
-    await p.goto(`${APP}/projects/${P}/documents/${authoredId}/compare?base=1&target=2`); await p.waitForTimeout(3000);
-    await p.getByRole("tab", { name: "AI 변경 요약" }).click();
-    const make = p.getByRole("button", { name: "AI 변경 요약 만들기" }); if (await make.count()) await make.click();
-    await p.getByText(/\[STUB\] 참석자 수와/).waitFor({ timeout: 60000 }); await shot("16-ai-change"); return "Stub 응답 표시(실제 API 아님)";
-  });
+  const AI_OFF = process.env.E2E_AI_MODE === "off";
+  if (AI_OFF) {
+    // AI 비활성화 운영 상태(#91): 영역·설명·비활성 버튼·준비 중 안내만 있고 요청은 나가지 않는다.
+    const aiRequests = [];
+    p.on("request", (r) => { if (/\/summary(\?|$)/.test(r.url()) && r.method() === "POST") aiRequests.push(r.url()); });
+    await scenario(15, "AI 문서 요약 영역 (AI 비활성)", async () => {
+      await p.goto(`${APP}/projects/${P}/documents/${authoredId}?v=2`); await p.getByRole("tab", { name: "AI 요약" }).click();
+      await p.getByText("AI 요약 기능은 현재 준비 중입니다.").waitFor({ timeout: 15000 });
+      const btn = p.getByRole("button", { name: "AI 요약 만들기" }); assert(await btn.isDisabled(), "button enabled");
+      await btn.click({ force: true }).catch(() => {}); await p.waitForTimeout(800);
+      const body = await p.locator("body").innerText(); assert(!/API 키|ANTHROPIC/i.test(body), "internal info shown");
+      assert(aiRequests.length === 0, `AI POST ${aiRequests.length}`); await shot("15-ai-preparing"); return "준비 중 안내, 버튼 비활성, 요청 0건";
+    });
+    await scenario(16, "AI 변경 요약 영역 (AI 비활성)", async () => {
+      await p.goto(`${APP}/projects/${P}/documents/${authoredId}/compare?base=1&target=2`); await p.waitForTimeout(3000);
+      await p.getByRole("tab", { name: "AI 변경 요약" }).click();
+      await p.getByText("AI 요약 기능은 현재 준비 중입니다.").waitFor({ timeout: 15000 });
+      const btn = p.getByRole("button", { name: "AI 변경 요약 만들기" }); assert(await btn.isDisabled(), "button enabled");
+      await btn.click({ force: true }).catch(() => {}); await p.waitForTimeout(800);
+      assert(aiRequests.length === 0, `AI POST ${aiRequests.length}`); await shot("16-ai-change-preparing"); return "준비 중 안내, 버튼 비활성, 요청 0건";
+    });
+  } else {
+    await scenario(15, "AI 문서 요약 (Stub)", async () => {
+      await p.goto(`${APP}/projects/${P}?tab=settings`); await p.waitForTimeout(1500);
+      const settingsTab = p.getByRole("tab", { name: "설정" }); if (await settingsTab.count()) await settingsTab.click();
+      const on = p.getByRole("button", { name: "AI 기능 켜기" });
+      if (await on.count()) { assert(await on.isDisabled(), "enable must need consent"); await p.getByLabel(/외부 AI 서비스로 전송된다는 점/).check(); await on.click(); await p.getByRole("button", { name: "AI 기능 끄기" }).waitFor(); }
+      await shot("15a-ai-settings");
+      await p.goto(`${APP}/projects/${P}/documents/${authoredId}?v=2`); await p.getByRole("tab", { name: "AI 요약" }).click();
+      const make = p.getByRole("button", { name: "AI 요약 만들기" }); if (await make.count()) await make.click();
+      await p.getByText(/\[STUB\] 직접 작성한 회의록/).waitFor({ timeout: 60000 }); await shot("15-ai-summary"); return "Stub 응답 표시(실제 API 아님)";
+    });
+    await scenario(16, "AI 변경사항 요약 (Stub)", async () => {
+      await p.goto(`${APP}/projects/${P}/documents/${authoredId}/compare?base=1&target=2`); await p.waitForTimeout(3000);
+      await p.getByRole("tab", { name: "AI 변경 요약" }).click();
+      const make = p.getByRole("button", { name: "AI 변경 요약 만들기" }); if (await make.count()) await make.click();
+      await p.getByText(/\[STUB\] 참석자 수와/).waitFor({ timeout: 60000 }); await shot("16-ai-change"); return "Stub 응답 표시(실제 API 아님)";
+    });
+  }
   await scenario(13, "최종본 확정", async () => {
     await p.goto(`${APP}/projects/${P}/documents/${authoredId}`); await p.getByRole("button", { name: /최종본 확정/ }).click();
     const d = p.getByRole("dialog"); await d.getByLabel("되돌릴 수 없다는 것을 확인했습니다.").check();

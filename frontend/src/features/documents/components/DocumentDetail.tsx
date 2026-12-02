@@ -191,11 +191,12 @@ function Workspace({ projectId, documentId, document, onDocument, onConflict }: 
 
   // 프로젝트(오너 여부·이름). 실패해도 문서 화면은 표시하고 확정 버튼만 숨긴다(권한은 Backend가 판정).
   const [project, setProject] = useState<Project | null>(null);
-  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  // undefined: 불러오는 중, null: 불러오지 못함(AI를 쓸 수 없는 것으로 표시)
+  const [aiSettings, setAiSettings] = useState<AiSettings | null | undefined>(undefined);
   useEffect(() => {
     let active = true;
     fetchProject(projectId).then((value) => active && setProject(value), () => undefined);
-    fetchAiSettings(projectId).then((value) => active && setAiSettings(value), () => undefined);
+    fetchAiSettings(projectId).then((value) => active && setAiSettings(value), () => active && setAiSettings(null));
     return () => {
       active = false;
     };
@@ -263,10 +264,10 @@ function Workspace({ projectId, documentId, document, onDocument, onConflict }: 
     return () => window.removeEventListener("beforeunload", warn);
   }, [draftVersions]);
 
-  // AI 요약 (선택 버전). 탭 표시: (프로젝트 AI 켜짐 그리고 서버 사용 가능) 또는 완료된 요약이 있음.
+  // AI 요약 (선택 버전). 탭은 항상 표시한다(#91). AI를 쓸 수 없으면 탭 안에 "준비 중" 안내와 비활성 버튼을 보여 준다.
   const summary = useVersionSummary(projectId, documentId, selected);
-  const summaryCompleted = summary.state.kind === "ready" && summary.state.value.status === "COMPLETED";
-  const aiVisible = Boolean(aiSettings?.enabled && aiSettings.available) || summaryCompleted;
+  const aiVisible = true;
+  const aiAvailable = aiSettings === undefined ? undefined : Boolean(aiSettings?.available);
   const [tab, setTab] = useState<CollabTab>("feedback");
   const activeTab: CollabTab = tab === "ai" && !aiVisible ? "feedback" : tab;
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null);
@@ -428,7 +429,7 @@ function Workspace({ projectId, documentId, document, onDocument, onConflict }: 
         {activeTab === "ai" && (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <p className="mb-3 text-xs text-ink-muted">v{selected} 요약</p>
-            <VersionSummaryView summary={summary} onGoToPage={goToPage} plain />
+            <VersionSummaryView summary={summary} onGoToPage={goToPage} plain aiAvailable={aiAvailable} />
           </div>
         )}
         {activeTab === "info" && (

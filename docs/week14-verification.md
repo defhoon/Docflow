@@ -119,3 +119,17 @@ public class StubLlmE2eApplication {
 	}
 }
 ```
+
+## 6. AI 비활성 운영 상태 재검증 (#91, 2026-12-02)
+
+운영을 `DOCFLOW_AI_ENABLED=false`·API 키 없이 배포하기로 하여, AI 요약 영역을 숨기지 않고 "준비 중"으로 보여 주도록 바꾼 뒤(#91) 같은 16개 시나리오를 다시 실행했다.
+
+- Backend: main(`bef7e9a`) bootJar, `DOCFLOW_AI_ENABLED=false`, 키 없음. Frontend: #91 브랜치 production build.
+- 스크립트: `E2E_AI_MODE=off node frontend/e2e/week14-integration.e2e.cjs` (15·16번이 준비 중 영역을 확인)
+- 결과: 2회 실행(빈 DB 1회, 같은 DB 새 프로젝트 1회) 모두 16/16 통과, 예상 외 콘솔 오류 0.
+  - 15·16: "AI 요약 기능은 현재 준비 중입니다." 표시, 생성 버튼 비활성, 클릭해도 요약 요청(POST) 0건, "API 키" 등 내부 정보 미표시, "AI 생성" 배지 미표시
+  - DB `document_analyses` 0건, Backend 로그의 분석 작업 실행 0건(외부 AI 호출 없음)
+
+| 문서 상세 AI 요약 (준비 중) | 비교 AI 변경 요약 (준비 중) |
+| --- | --- |
+| ![](evidence/week14/ai-off-15-summary-preparing.png) | ![](evidence/week14/ai-off-16-change-preparing.png) |

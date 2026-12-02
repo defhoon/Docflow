@@ -13,6 +13,10 @@ import { analysisFailureMessage, FACT_TYPE_LABELS } from "../messages";
 import type { SummaryResult } from "../types";
 import { useAnalysis } from "../useAnalysis";
 
+import { AI_PREPARING_MESSAGE, AI_PROJECT_OFF_MESSAGE, AiUnavailableNotice } from "./AiUnavailableNotice";
+
+const SUMMARY_DESCRIPTION = "AI가 선택한 버전의 핵심 내용과 주요 항목을 쪽 번호와 함께 요약합니다.";
+
 type Props = {
   projectId: string;
   documentId: string;
@@ -41,10 +45,15 @@ export function VersionSummaryPanel({ projectId, documentId, versionNumber }: Pr
  * 요약 표시 (SPEC-11 §8, SPEC-16). `onGoToPage`가 있으면 쪽 번호(p.N)를 버튼으로 그려 문서 뷰어를 그 쪽으로 옮긴다.
  * `plain`이면 테두리 상자 없이 탭 패널 안에 바로 표시한다.
  */
-export function VersionSummaryView({ summary, onGoToPage, plain = false }: {
+export function VersionSummaryView({ summary, onGoToPage, plain = false, aiAvailable }: {
   summary: VersionSummaryHandle;
   onGoToPage?: (page: number) => void;
   plain?: boolean;
+  /**
+   * 서비스에서 AI를 쓸 수 있는지(#91). `false`면 완료된 요약이 없을 때 "준비 중" 안내를 보여 준다. 지정하지 않으면(`undefined`)
+   * 기존 동작(프로젝트 AI가 꺼져 있고 결과가 없으면 영역을 그리지 않음)을 따른다.
+   */
+  aiAvailable?: boolean;
 }) {
   const { state, request, requesting, requestError, reload } = summary;
   const SummaryFrame = plain ? PlainFrame : BoxFrame;
@@ -95,6 +104,21 @@ export function VersionSummaryView({ summary, onGoToPage, plain = false }: {
     );
   }
   const analysis = state.value;
+  if (analysis.status !== "COMPLETED" && aiAvailable !== undefined) {
+    // 탭 안(#91): AI를 쓸 수 없거나 프로젝트에서 꺼져 있으면 설명·비활성 버튼·안내를 보여 준다. 요청은 보내지 않는다.
+    if (!aiAvailable || !analysis.aiEnabled) {
+      // 결과가 없으므로 "AI 생성" 표시는 붙이지 않는다.
+      return (
+        <section aria-label="AI 요약" className="flex flex-col gap-3">
+          <AiUnavailableNotice
+            description={SUMMARY_DESCRIPTION}
+            buttonLabel="AI 요약 만들기"
+            message={aiAvailable ? AI_PROJECT_OFF_MESSAGE : AI_PREPARING_MESSAGE}
+          />
+        </section>
+      );
+    }
+  }
   // AI가 꺼진 프로젝트이고 결과도 없으면 영역을 표시하지 않는다(미구현 기능처럼 보이지 않게).
   if (!analysis.aiEnabled && analysis.status !== "COMPLETED") {
     return null;

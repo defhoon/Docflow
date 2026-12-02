@@ -15,6 +15,7 @@ const fetchVersionsMock = vi.fn();
 const fetchProjectMock = vi.fn();
 const fetchAiSettingsMock = vi.fn();
 const fetchSummaryMock = vi.fn();
+const requestVersionSummaryMock = vi.fn();
 const fetchFeedbacksMock = vi.fn();
 const createFeedbackMock = vi.fn();
 const createVersionMock = vi.fn();
@@ -62,7 +63,7 @@ vi.mock("@/features/projects/api", () => ({ fetchProject: (...args: unknown[]) =
 vi.mock("@/features/analysis/api", () => ({
   fetchAiSettings: (...args: unknown[]) => fetchAiSettingsMock(...args),
   fetchVersionSummary: (...args: unknown[]) => fetchSummaryMock(...args),
-  requestVersionSummary: vi.fn(),
+  requestVersionSummary: (...args: unknown[]) => requestVersionSummaryMock(...args),
 }));
 vi.mock("@/features/feedback/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/feedback/api")>()),
@@ -305,27 +306,44 @@ describe("DocumentDetail 워크스페이스 (SPEC-16)", () => {
     expect(screen.getByRole("button", { name: "새 버전" })).toBeInTheDocument();
   });
 
-  it("AC-WS-10: AI가 꺼져 있으면 AI 요약 탭이 없고, 켜져 있으면 요약 상태를 표시한다", async () => {
+  it("AC-WS-10 (#91): AI를 쓸 수 없어도 AI 요약 탭을 표시하고, 설명·비활성 버튼·준비 중 안내를 보여 준다", async () => {
     const { unmount } = render();
     await screen.findByTestId("viewer");
-    await waitFor(() => expect(fetchAiSettingsMock).toHaveBeenCalled());
-    expect(screen.queryByRole("tab", { name: "AI 요약" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 요약" }));
+    expect(await screen.findByText("AI 요약 기능은 현재 준비 중입니다.")).toBeInTheDocument();
+    expect(screen.getByText(/핵심 내용과 주요 항목/)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "AI 요약 만들기" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(requestVersionSummaryMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(/API 키|ANTHROPIC/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/AI 생성 · 검토 필요/)).not.toBeInTheDocument(); // 결과가 없으므로 AI 생성 표시 없음
     unmount();
 
+    // 서비스는 사용 가능하지만 프로젝트에서 꺼져 있으면 오너 안내
+    fetchAiSettingsMock.mockResolvedValue({ enabled: false, available: true, canManage: false });
+    const second = render();
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 요약" }));
+    expect(await screen.findByText(/이 프로젝트는 AI 기능이 꺼져 있습니다/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 요약 만들기" })).toBeDisabled();
+    second.unmount();
+
+    // 켜져 있으면 기존 요약 요청 흐름 그대로
     fetchAiSettingsMock.mockResolvedValue({ enabled: true, available: true, canManage: true });
     fetchSummaryMock.mockResolvedValue(summaryState({ aiEnabled: true }));
     render();
     fireEvent.click(await screen.findByRole("tab", { name: "AI 요약" }));
     expect(await screen.findByText(/요청하면 문서 내용이 외부 AI 서비스로 전송됩니다/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "AI 요약 만들기" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 요약 만들기" })).toBeEnabled();
   });
 
-  it("AC-WS-10: 서버 AI를 쓸 수 없으면(프로젝트는 켜짐) 탭이 없고, 이미 완료된 요약이 있으면 보여 준다", async () => {
+  it("AC-WS-10: 서버 AI를 쓸 수 없으면(프로젝트는 켜짐) 준비 중 안내를, 이미 완료된 요약이 있으면 결과를 보여 준다", async () => {
     fetchAiSettingsMock.mockResolvedValue({ enabled: true, available: false, canManage: true });
+    fetchSummaryMock.mockResolvedValue(summaryState({ aiEnabled: true }));
     const { unmount } = render();
-    await screen.findByTestId("viewer");
-    await waitFor(() => expect(fetchSummaryMock).toHaveBeenCalled());
-    expect(screen.queryByRole("tab", { name: "AI 요약" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 요약" }));
+    expect(await screen.findByText("AI 요약 기능은 현재 준비 중입니다.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 요약 만들기" })).toBeDisabled();
     unmount();
 
     fetchSummaryMock.mockResolvedValue(

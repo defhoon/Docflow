@@ -14,6 +14,8 @@ import { analysisFailureMessage, FACT_TYPE_LABELS } from "../messages";
 import type { ChangeSummaryResult } from "../types";
 import { useAnalysis } from "../useAnalysis";
 
+import { AI_PREPARING_MESSAGE, AI_PROJECT_OFF_MESSAGE, AiUnavailableNotice } from "./AiUnavailableNotice";
+
 type Props = {
   projectId: string;
   documentId: string;
@@ -49,10 +51,12 @@ export function useChangeSummary(projectId: string, documentId: string, base: nu
 export type ChangeSummaryHandle = ReturnType<typeof useChangeSummary>;
 
 /** 요약 표시. `plain`이면 카드 없이 탭 패널 안에 표시한다 (SPEC-17). */
-export function ChangeSummaryView({ summary, onGoToChange, plain = false }: {
+export function ChangeSummaryView({ summary, onGoToChange, plain = false, aiAvailable }: {
   summary: ChangeSummaryHandle;
   onGoToChange: (changeId: number) => void;
   plain?: boolean;
+  /** 서비스에서 AI를 쓸 수 있는지(#91). `VersionSummaryView`와 같은 규칙. */
+  aiAvailable?: boolean;
 }) {
   const { state, request, requesting, requestError, reload } = summary;
   const Frame = plain ? PlainFrame : CardFrame;
@@ -78,6 +82,19 @@ export function ChangeSummaryView({ summary, onGoToChange, plain = false }: {
     );
   }
   const analysis = state.value;
+  if (analysis.status !== "COMPLETED" && analysis.supported && aiAvailable !== undefined && (!aiAvailable || !analysis.aiEnabled)) {
+    // 탭 안(#91): 설명·비활성 버튼·안내. 요청은 보내지 않는다.
+    // 결과가 없으므로 "AI 생성" 표시는 붙이지 않는다.
+    return (
+      <section aria-label="AI 변경 요약" className="flex flex-col gap-3">
+        <AiUnavailableNotice
+          description="비교 결과의 변경 목록을 AI가 문장으로 요약합니다."
+          buttonLabel="AI 변경 요약 만들기"
+          message={aiAvailable ? AI_PROJECT_OFF_MESSAGE : AI_PREPARING_MESSAGE}
+        />
+      </section>
+    );
+  }
   if ((!analysis.aiEnabled && analysis.status !== "COMPLETED") || !analysis.supported) {
     return null;
   }
