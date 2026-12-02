@@ -74,17 +74,26 @@ public class DocumentVersionService {
 	}
 
 	/**
+	 * 새 버전 등록 사전 확인: 접근(비구성원 404) → 업로드 권한 → 문서 존재·ACTIVE(409). 파일을 쓰거나 PDF를 만드는 등 비용이
+	 * 드는 작업 전에 빠르게 실패하기 위한 것이며, 최종 판정은 {@link #create}의 잠금 후 재검증이다 (SPEC-04 §7.3, SPEC-21).
+	 * @return 확인한 시점의 문서 제목
+	 */
+	public String precheckNewVersion(Long projectId, Long documentId, Long sessionUserId) {
+		Project project = this.projectService.getAccessibleProject(projectId, sessionUserId);
+		this.projectPermissionService.requireVersionUploader(project, sessionUserId);
+		Document current = this.documentRepository.findByIdAndProjectId(documentId, projectId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+		requireAcceptsNewVersion(current);
+		return current.getTitle();
+	}
+
+	/**
 	 * 새 버전을 등록한다. 이 메서드에는 트랜잭션을 두지 않는다 (SPEC-04 §7.3). {@code versionNote}는 정규화가 끝난 변경사항이며
 	 * 없으면 {@code null} (SPEC-09).
 	 */
 	public DocumentResponse create(Long projectId, Long documentId, Long sessionUserId, MultipartFile file,
 			String versionNote) {
-		Project project = this.projectService.getAccessibleProject(projectId, sessionUserId);
-		this.projectPermissionService.requireVersionUploader(project, sessionUserId);
-		// 사전 확인: 파일을 쓰기 전에 빠르게 실패한다. 최종 판정은 잠금 후 재검증이다.
-		Document current = this.documentRepository.findByIdAndProjectId(documentId, projectId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
-		requireAcceptsNewVersion(current);
+		precheckNewVersion(projectId, documentId, sessionUserId);
 		DocumentFileName fileName = DocumentFileName.of(file.getOriginalFilename());
 
 		StoredDocumentFile storedFile = this.fileIntake.store(file, fileName);

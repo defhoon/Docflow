@@ -34,6 +34,10 @@ docflow:
   storage:
     # 문서 파일 저장 루트 (SPEC-03 §5.4). 기본값은 backend/에서 실행할 때 backend/storage이며 Git에서 제외한다.
     dir: ${DOCFLOW_STORAGE_DIR:./storage}
+  # 직접 작성 PDF 생성 (SPEC-21, ADR-0013). 동시 생성 수를 넘으면 대기 후 503으로 응답한다.
+  authoring:
+    max-concurrent: 2
+    acquire-timeout-ms: 3000
   # 버전 미리보기 (SPEC-05 §8.3, ADR-0006). Office 문서는 LibreOffice로 PDF 변환한다.
   preview:
     # LibreOffice 실행 파일. 비어 있으면 PATH의 soffice, Windows는 기본 설치 경로에서 찾는다.

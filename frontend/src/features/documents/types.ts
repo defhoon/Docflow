@@ -56,6 +56,14 @@ export type DocumentFinalization = {
 };
 
 /** 등록 요청. 작성자·상태·버전 번호는 서버가 정하므로 보내지 않는다. */
+/** 직접 작성 문서 등록 입력 (SPEC-21). 서버가 본문으로 PDF를 만들어 v1으로 등록한다. */
+export type CreateAuthoredDocumentInput = {
+  title: string;
+  body: string;
+  description: string | null;
+  versionNote: string | null;
+};
+
 export type CreateDocumentInput = {
   title: string;
   description: string | null;

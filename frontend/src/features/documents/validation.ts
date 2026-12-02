@@ -14,6 +14,8 @@ export const VERSION_NOTE_MAX_LENGTH = 1000;
 /** 20MiB = 20,971,520바이트 (SPEC-03 §5.6) */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const FILE_NAME_MAX_LENGTH = 255;
+/** 직접 작성 본문 최대 길이 (SPEC-21, 서버 @Size와 같은 UTF-16 code unit 기준) */
+export const BODY_MAX_LENGTH = 50_000;
 export const ALLOWED_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx"] as const;
 /** 파일 선택 창 필터. 사용성 보조이며 서버가 내용으로 형식을 다시 확인한다. */
 export const FILE_ACCEPT = ALLOWED_EXTENSIONS.map((extension) => `.${extension}`).join(",");
@@ -32,7 +34,35 @@ export const MESSAGES = {
   fileEmpty: "빈 파일은 업로드할 수 없습니다.",
   fileTooLarge: "파일은 20MB 이하만 업로드할 수 있습니다.",
   fileNameTooLong: "파일 이름은 255자 이하여야 합니다.",
+  bodyRequired: "본문을 입력해 주세요.",
+  bodyTooLong: "본문은 50000자 이하로 입력해 주세요.",
+  bodyCharacters: "본문에 사용할 수 없는 문자가 포함되어 있습니다.",
 } as const;
+
+/**
+ * 직접 작성 본문 검증 (SPEC-21 §5.1). 서버와 같이 줄바꿈을 `\n`으로 통일하고 앞쪽 빈 줄·끝 공백을 지운 값을 기준으로
+ * 필수 → 허용 문자(탭·줄바꿈 외 제어 문자 금지) → 길이 순으로 검사한다. 글꼴에 없는 글자는 서버가 판정한다.
+ */
+export function validateAuthoredBody(body: string): { value: string; error?: string } {
+  const value = normalizeAuthoredBody(body);
+  if (value.trim().length === 0) {
+    return { value, error: MESSAGES.bodyRequired };
+  }
+  if (!isAllowedDescription(value)) {
+    return { value, error: MESSAGES.bodyCharacters };
+  }
+  if (value.length > BODY_MAX_LENGTH) {
+    return { value, error: MESSAGES.bodyTooLong };
+  }
+  return { value };
+}
+
+/** Backend `AuthoredBody.normalize`와 같은 규칙. 첫 줄 들여쓰기와 본문 안 빈 줄은 유지한다. */
+export function normalizeAuthoredBody(body: string): string {
+  const unified = body.replace(/\r\n?/g, "\n");
+  const leading = /^(?:[^\S\n]*\n)*/.exec(unified)?.[0].length ?? 0;
+  return unified.slice(leading).replace(/\s+$/u, "");
+}
 
 /**
  * 새 버전을 등록할 수 있는 문서 상태 (SPEC-07 FR-6: ACTIVE만). 화면 사용성 보조이며 최종 판정은 Backend가 한다.

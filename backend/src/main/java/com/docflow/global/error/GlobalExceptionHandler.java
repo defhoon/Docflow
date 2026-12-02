@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.util.DisconnectedClientHelper;
 
+import com.docflow.authoring.pdf.AuthoredTextRejectedException;
 import com.docflow.document.validation.InvalidDocumentFileException;
 
 /**
@@ -62,6 +63,14 @@ public class GlobalExceptionHandler {
 		return ResponseEntity.status(ErrorCode.VALIDATION_FAILED.status())
 			.body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED,
 					List.of(new ErrorResponse.FieldError("file", ex.getMessage()))));
+	}
+
+	/** 직접 작성 내용을 PDF로 만들 수 없음 (SPEC-21 §6). */
+	@ExceptionHandler(AuthoredTextRejectedException.class)
+	ResponseEntity<ErrorResponse> handleAuthoredTextRejected(AuthoredTextRejectedException ex) {
+		return ResponseEntity.status(ErrorCode.VALIDATION_FAILED.status())
+			.body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED,
+					List.of(new ErrorResponse.FieldError(ex.field(), ex.getMessage()))));
 	}
 
 	/** multipart 파일·요청 크기 상한 초과 (SPEC-03 결정 D3). */

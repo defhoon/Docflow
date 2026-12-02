@@ -6,19 +6,22 @@ import { Button } from "@/components/ui/Button";
 import { CharCount } from "@/components/ui/CharCount";
 import { Field, Textarea } from "@/components/ui/Field";
 import { FileDropzone } from "@/components/ui/FileDropzone";
+import { Segmented } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { UploadProgressBar } from "@/components/ui/UploadProgress";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { errorCode, isUnauthenticated } from "@/features/projects/errors";
 import { ApiError, type UploadProgress } from "@/lib/api-client";
 
-import { createDocumentVersion } from "../api";
+import { createAuthoredVersion, createDocumentVersion } from "../api";
 import { VERSION_MESSAGES, versionUploadFailureMessage } from "../errors";
 import type { DocumentDetail, DocumentStatus } from "../types";
 import {
+  BODY_MAX_LENGTH,
   canUploadNewVersion,
   FILE_ACCEPT,
   MESSAGES,
+  validateAuthoredBody,
   validateFile,
   validateVersionNote,
   VERSION_NOTE_MAX_LENGTH,
@@ -40,9 +43,17 @@ type Props = {
   onCancel?: () => void;
 };
 
+type Mode = "upload" | "write";
+
+const MODE_ITEMS: { key: Mode; label: string }[] = [
+  { key: "upload", label: "파일 업로드" },
+  { key: "write", label: "직접 작성" },
+];
+
 /**
- * 문서 상세의 새 버전 등록 영역 (SPEC-04 §9, 결정 OQ-6·OQ-7·OQ-8). 파일과 직전 버전 대비 변경사항(선택, SPEC-09)을
- * 보낸다. 실패하면 파일과 변경사항을 그대로 유지하고, 성공하면 비운다. 상태에 따른 비활성화는 사용성 보조이며
+ * 문서 상세의 새 버전 등록 영역 (SPEC-04 §9, 결정 OQ-6·OQ-7·OQ-8, SPEC-21). 등록 방식은 "파일 업로드 | 직접 작성"이며
+ * 방식을 바꿔도 입력은 유지된다. 직접 작성은 본문으로 서버가 PDF를 만든다(제목은 문서 제목). 파일 또는 본문과 직전 버전 대비
+ * 변경사항(선택, SPEC-09)을 보낸다. 실패하면 파일과 변경사항을 그대로 유지하고, 성공하면 비운다. 상태에 따른 비활성화는 사용성 보조이며
  * Backend가 최종 판정한다. 네트워크 오류는 결과가 불명확하므로 자동으로 다시 보내지 않는다.
  */
 export function DocumentVersionUploadForm({ projectId, documentId, status, onUploaded, onConflict, bare = false, onSubmittingChange, onCancel }: Props) {
@@ -51,6 +62,9 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
   // 파일 입력은 코드로 값을 비울 수 없으므로 key를 바꿔 다시 마운트한다.
   const [fileInputKey, setFileInputKey] = useState(0);
   const [fileError, setFileError] = useState<string | undefined>(undefined);
+  const [mode, setMode] = useState<Mode>("upload");
+  const [body, setBody] = useState("");
+  const [bodyError, setBodyError] = useState<string | undefined>(undefined);
   const [versionNote, setVersionNote] = useState("");
   const [noteError, setNoteError] = useState<string | undefined>(undefined);
   const [formError, setFormError] = useState<string | null>(null);
@@ -76,6 +90,9 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
     setFile(null);
     setFileInputKey((current) => current + 1);
     setFileError(undefined);
+    setMode("upload");
+    setBody("");
+    setBodyError(undefined);
     setVersionNote("");
     setNoteError(undefined);
     setFormError(null);
@@ -106,11 +123,13 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
       return;
     }
     setFormError(null);
-    const error = validateFile(file);
-    setFileError(error);
     const note = validateVersionNote(versionNote, "change");
     setNoteError(note.error);
-    if (error || note.error || !file) {
+    const error = mode === "upload" ? validateFile(file) : undefined;
+    setFileError(error);
+    const bodyResult = validateAuthoredBody(body);
+    setBodyError(mode === "write" ? bodyResult.error : undefined);
+    if (note.error || (mode === "upload" && (error || !file)) || (mode === "write" && bodyResult.error)) {
       return;
     }
 
@@ -118,7 +137,10 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
     setSubmitting(true);
     setProgress(null);
     try {
-      const updated = await createDocumentVersion(projectId, documentId, file, note.value, setProgress);
+      const updated =
+        mode === "write"
+          ? await createAuthoredVersion(projectId, documentId, bodyResult.value, note.value)
+          : await createDocumentVersion(projectId, documentId, file as File, note.value, setProgress);
       onUploaded(updated);
       settle(() => {
         resetForm();
@@ -154,9 +176,11 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
     if (error instanceof ApiError && error.status === 400) {
       const message = error.fieldErrors.find((fieldError) => fieldError.field === "file")?.message;
       const noteMessage = error.fieldErrors.find((fieldError) => fieldError.field === "versionNote")?.message;
-      if (message || noteMessage) {
+      const bodyMessage = error.fieldErrors.find((fieldError) => fieldError.field === "body")?.message;
+      if (message || noteMessage || bodyMessage) {
         setFileError(message);
         setNoteError(noteMessage);
+        setBodyError(bodyMessage);
         return;
       }
     }
@@ -183,19 +207,55 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
             {VERSION_MESSAGES.statusGuide}
           </p>
         )}
-        <FileDropzone
-          key={fileInputKey}
-          id="document-version-file"
-          label="새 버전 파일"
-          hint="PDF, DOCX, XLSX, PPTX · 20MB 이하"
-          accept={FILE_ACCEPT}
-          file={file}
-          disabled={disabled}
-          error={fileError}
-          errorId="document-version-file-error"
-          describedBy={allowed ? undefined : "document-version-guide"}
-          onFile={handleFileChange}
+        <Segmented<Mode>
+          label="등록 방식"
+          items={MODE_ITEMS.map((item) => ({ ...item, disabled: disabled && item.key !== mode }))}
+          value={mode}
+          onChange={(next) => {
+            setMode(next);
+            setFormError(null);
+          }}
+          className="self-start"
         />
+        {mode === "upload" ? (
+          <FileDropzone
+            key={fileInputKey}
+            id="document-version-file"
+            label="새 버전 파일"
+            hint="PDF, DOCX, XLSX, PPTX · 20MB 이하"
+            accept={FILE_ACCEPT}
+            file={file}
+            disabled={disabled}
+            error={fileError}
+            errorId="document-version-file-error"
+            describedBy={allowed ? undefined : "document-version-guide"}
+            onFile={handleFileChange}
+          />
+        ) : (
+          <Field
+            label="새 버전 본문"
+            htmlFor="document-version-body"
+            error={bodyError}
+            errorId="document-version-body-error"
+            hint="서버가 문서 제목과 본문으로 A4 PDF를 만들어 새 버전으로 등록합니다. 줄바꿈과 빈 줄이 그대로 반영됩니다."
+            hintId="document-version-body-hint"
+            aside={<CharCount id="document-version-body-count" length={body.length} max={BODY_MAX_LENGTH} />}
+          >
+            <Textarea
+              id="document-version-body"
+              name="body"
+              rows={12}
+              value={body}
+              disabled={disabled}
+              onChange={(event) => setBody(event.target.value)}
+              invalid={Boolean(bodyError)}
+              aria-describedby={
+                bodyError ? "document-version-body-error document-version-body-count" : "document-version-body-hint document-version-body-count"
+              }
+              className="min-h-48"
+            />
+          </Field>
+        )}
         <Field
           label="직전 버전 대비 변경사항"
           optional
@@ -226,7 +286,12 @@ export function DocumentVersionUploadForm({ projectId, documentId, status, onUpl
             )}
           </div>
         )}
-        {submitting && <UploadProgressBar progress={progress} filename={file?.name} />}
+        {submitting && mode === "upload" && <UploadProgressBar progress={progress} filename={file?.name} />}
+        {submitting && mode === "write" && (
+          <p role="status" className="text-sm text-ink-muted">
+            PDF를 만들어 등록하는 중입니다...
+          </p>
+        )}
         <div className={onCancel ? "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end" : "flex"}>
           {onCancel && (
             <Button onClick={onCancel} disabled={submitting}>

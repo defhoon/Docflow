@@ -9,6 +9,7 @@ import { DocumentCreateForm, titleFromFilename } from "./DocumentCreateForm";
 const push = vi.fn();
 const refresh = vi.fn();
 const createDocumentMock = vi.fn();
+const createAuthoredDocumentMock = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
@@ -21,6 +22,7 @@ vi.mock("@/features/auth/AuthProvider", () => ({
 
 vi.mock("../api", () => ({
   createDocument: (...args: unknown[]) => createDocumentMock(...args),
+  createAuthoredDocument: (...args: unknown[]) => createAuthoredDocumentMock(...args),
 }));
 
 function pdf(name = "a.pdf", size = 10): File {
@@ -345,3 +347,110 @@ describe("DocumentCreateForm 파일 우선 등록 (SPEC-19)", () => {
   });
 });
 
+
+describe("DocumentCreateForm 직접 작성 (SPEC-21)", () => {
+  beforeEach(() => {
+    push.mockReset();
+    createDocumentMock.mockReset();
+    createAuthoredDocumentMock.mockReset();
+  });
+
+  function chooseWrite() {
+    fireEvent.click(screen.getByRole("button", { name: "직접 작성" }));
+  }
+
+  it("AC-AUTH-09: 기본은 파일 업로드이고, 직접 작성으로 바꾸면 본문 입력과 글자 수가 보이며 파일 입력은 숨긴다", () => {
+    render(<DocumentCreateForm />);
+    expect(screen.getByRole("group", { name: "등록 방식" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "파일 업로드" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText("본문")).not.toBeInTheDocument();
+
+    chooseWrite();
+
+    expect(screen.getByRole("button", { name: "직접 작성" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText(/^파일/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "가나다" } });
+    expect(screen.getByText("3 / 50,000자")).toBeInTheDocument();
+  });
+
+  it("AC-AUTH-10: 방식을 바꿔도 제목·본문·파일·선택 입력이 유지된다", () => {
+    render(<DocumentCreateForm />);
+    const file = pdf("보고서.pdf");
+    fireEvent.change(fileInput(), { target: { files: [file] } });
+    expect(screen.getByLabelText("문서 제목")).toHaveValue("보고서");
+
+    chooseWrite();
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "첫 줄\n\n둘째 문단" } });
+    fireEvent.click(screen.getByRole("button", { name: "파일 업로드" }));
+
+    expect(screen.getByText("보고서.pdf")).toBeInTheDocument();
+    expect(screen.getByLabelText("문서 제목")).toHaveValue("보고서");
+    chooseWrite();
+    expect(screen.getByLabelText("본문")).toHaveValue("첫 줄\n\n둘째 문단");
+  });
+
+  it("AC-AUTH-11: 직접 작성은 파일 없이 제목·본문을 보내고 성공하면 상세로 이동한다", async () => {
+    createAuthoredDocumentMock.mockResolvedValueOnce({ id: 21 });
+    render(<DocumentCreateForm />);
+    chooseWrite();
+    fireEvent.change(screen.getByLabelText("문서 제목"), { target: { value: "  회의록  " } });
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "\n\n  들여쓰기\r\n둘째 줄  \n\n" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "PDF로 만들어 등록" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/projects/7/documents/21"));
+    expect(createAuthoredDocumentMock).toHaveBeenCalledWith("7", {
+      title: "회의록",
+      body: "  들여쓰기\n둘째 줄",
+      description: null,
+      versionNote: null,
+    });
+    expect(createDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it("AC-AUTH-12: 빈 본문·공백 본문·길이 초과는 요청하지 않고, 서버 fieldErrors[body]는 본문 아래에 표시한다", async () => {
+    render(<DocumentCreateForm />);
+    chooseWrite();
+    fireEvent.change(screen.getByLabelText("문서 제목"), { target: { value: "제목" } });
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "  \n\t " } });
+    fireEvent.click(screen.getByRole("button", { name: "PDF로 만들어 등록" }));
+    expect(screen.getByText("본문을 입력해 주세요.")).toBeInTheDocument();
+    expect(screen.queryByText("파일을 선택해 주세요.")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "가".repeat(50_001) } });
+    fireEvent.click(screen.getByRole("button", { name: "PDF로 만들어 등록" }));
+    expect(screen.getByText("본문은 50000자 이하로 입력해 주세요.")).toBeInTheDocument();
+    expect(createAuthoredDocumentMock).not.toHaveBeenCalled();
+
+    createAuthoredDocumentMock.mockRejectedValueOnce(
+      httpError(400, "VALIDATION_FAILED", [{ field: "body", message: "PDF로 만들 수 없는 글자가 있습니다: 😀(U+1F600)." }]),
+    );
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "이모지 😀" } });
+    fireEvent.click(screen.getByRole("button", { name: "PDF로 만들어 등록" }));
+    expect(await screen.findByText(/U\+1F600/)).toBeInTheDocument();
+    expect(screen.getByLabelText("본문")).toHaveValue("이모지 😀");
+  });
+
+  it("AC-AUTH-13: 생성 중에는 방식 전환·입력·제출이 막히고, 503이면 서버 문구를 보여 주며 입력을 유지한다", async () => {
+    let reject: (reason: unknown) => void = () => {};
+    createAuthoredDocumentMock.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
+    render(<DocumentCreateForm />);
+    chooseWrite();
+    fireEvent.change(screen.getByLabelText("문서 제목"), { target: { value: "제목" } });
+    fireEvent.change(screen.getByLabelText("본문"), { target: { value: "본문" } });
+    fireEvent.click(screen.getByRole("button", { name: "PDF로 만들어 등록" }));
+
+    expect(screen.getByRole("button", { name: "등록 중..." })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "파일 업로드" })).toBeDisabled();
+    expect(screen.getByLabelText("본문")).toBeDisabled();
+    expect(screen.getByText("PDF를 만들어 등록하는 중입니다...")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "등록 중..." }));
+    expect(createAuthoredDocumentMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      reject(new ApiError("http", 503, "DOCUMENT_GENERATION_BUSY", "지금은 PDF를 만드는 요청이 많습니다. 잠시 후 다시 시도해 주세요.", []));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("지금은 PDF를 만드는 요청이 많습니다.");
+    expect(screen.getByLabelText("본문")).toHaveValue("본문");
+  });
+});
