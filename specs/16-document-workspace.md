@@ -92,3 +92,12 @@
 
 - 기존 화면 전용 컴포넌트(`DocumentVersionHistory`, `DocumentVersionPreview`(iframe), `FinalizePanel`)와 그 테스트는 워크스페이스로 대체되어 제거했다. 해당 동작(미리보기 변환 대기·실패·다시 시도·원본 받기, 확정 오류 처리, 버전 정보 표시)은 `PdfDocumentViewer`·`FinalizeDialog`·`VersionList` 테스트로 옮겼다.
 - 통합 검증(빠른 버전 전환·초안 보호·Office 미지원 등 브라우저 시나리오)은 #73에서 전체 스택으로 기록한다.
+
+## 6. 오류 수정 기록: 버전 비교 → 뒤로 가기 시 "This page couldn't load" (#81, 2026-12-02)
+
+- 재현(로컬 production 빌드, Chromium): 문서 상세 → 버전 비교 → 브라우저 뒤로 가기(PDF·텍스트 모드), 서비스 내부 "문서로 돌아가기" 모두 재현. Console `TypeError: Cannot read properties of null (reading 'sendWithPromise')`, 위치 `PDFPageProxy.render`.
+- 근본 원인: `cacheComponents`(next.config)는 화면을 이동할 때 이전 화면을 언마운트하지 않고 React `<Activity>`로 숨긴다. 숨길 때 effect 정리 함수가 PDF.js 문서를 해제(`destroy`)하지만 화면 상태는 해제된 문서·페이지를 그대로 보관했다. 다시 보일 때 페이지 그리기 effect가 해제된 페이지로 `render()`를 호출해 예외가 났고, 처리되지 않은 예외가 화면 전체를 Next.js 오류 화면으로 바꿨다. 비교 화면(`PdfComparison`)도 같은 구조였다.
+- 수정(최소 범위)
+  1. `PdfDocumentViewer`·`PdfComparison`: 정리 함수에서 PDF를 해제할 때 그 요청이 만든 상태도 함께 비운다(다시 보이면 로딩 → 새로 불러오기).
+  2. `PdfViewer`(공용): 이미 해제된 문서로 `render()`가 불리면 그 페이지만 그리지 않는다(방어). 오류 화면을 숨기는 용도가 아니라 원인 1을 고친 뒤 남는 경합에 대한 보호다.
+- 회귀 테스트: Vitest에서 `<Activity mode="hidden">`→`visible` 전환으로 같은 예외를 재현하고(수정 전 실패 확인), 수정 후 통과. 실제 브라우저 스크립트 `frontend/e2e/compare-back-navigation.e2e.cjs` 8/8 통과.

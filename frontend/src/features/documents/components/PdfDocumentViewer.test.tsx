@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api-client";
@@ -153,4 +154,43 @@ describe("PdfDocumentViewer (SPEC-16 AC-WS-06)", () => {
     render(<PdfDocumentViewer projectId="7" documentId="3" version={version(1)} />);
     await waitFor(() => expect(refresh).toHaveBeenCalled());
   });
+
+  it("#81: 화면이 숨겨졌다(<Activity hidden>) 다시 보여도 해제한 PDF로 그리지 않고 새로 불러온다", async () => {
+    // 해제(close) 뒤 render를 부르면 실제 PDF.js처럼 예외를 던지는 가짜 문서
+    const opened: { destroyed: boolean }[] = [];
+    openPdfBytes.mockImplementation(() => {
+      const state = { destroyed: false };
+      opened.push(state);
+      const page = (pageNumber: number) => ({
+        pageNumber,
+        rotate: 0,
+        view: [0, 0, 600, 800],
+        getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale, convertToViewportPoint: (x: number, y: number) => [x, y] }),
+        render: () => {
+          if (state.destroyed) {
+            throw new TypeError("Cannot read properties of null (reading 'sendWithPromise')");
+          }
+          return { promise: Promise.resolve(), cancel: vi.fn() };
+        },
+      });
+      return Promise.resolve({ pdf: { numPages: 1, getPage: (n: number) => Promise.resolve(page(n)) }, close: () => (state.destroyed = true) });
+    });
+    previewMock.mockResolvedValue(ready());
+    const view = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <PdfDocumentViewer projectId="7" documentId="3" version={version(1)} />
+      </Activity>
+    );
+    const { rerender } = render(view("visible"));
+    await screen.findByLabelText("1쪽");
+    rerender(view("hidden"));
+    expect(opened[0].destroyed).toBe(true);
+    rerender(view("visible"));
+    // 해제된 문서로 그리지 않고(예외 없음) 다시 불러와 새 문서로 표시한다
+    await screen.findByRole("toolbar", { name: "문서 보기 도구" });
+    await waitFor(() => expect(openPdfBytes).toHaveBeenCalledTimes(2));
+    expect(opened[1].destroyed).toBe(false);
+    expect(await screen.findByLabelText("1쪽")).toBeInTheDocument();
+  });
 });
+

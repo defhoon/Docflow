@@ -80,6 +80,8 @@ export function PdfComparison({ projectId, documentId, data, activeChangeId, onS
     return () => {
       controller.abort();
       opened.forEach((item) => item.close());
+      // 화면이 <Activity>로 숨겨질 때도 정리된다. 해제한 PDF를 상태에 남기지 않는다(#81).
+      setLoaded((current) => (current?.key === key ? null : current));
     };
   }, [projectId, documentId, data.base.versionNumber, data.target.versionNumber, key]);
 
