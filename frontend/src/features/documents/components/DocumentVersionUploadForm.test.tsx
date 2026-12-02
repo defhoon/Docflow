@@ -16,6 +16,7 @@ function render(ui: Parameters<typeof rtlRender>[0]) {
 
 const refresh = vi.fn();
 const createDocumentVersionMock = vi.fn();
+const createAuthoredVersionMock = vi.fn();
 const onUploaded = vi.fn();
 const onConflict = vi.fn();
 
@@ -25,6 +26,7 @@ vi.mock("@/features/auth/AuthProvider", () => ({
 
 vi.mock("../api", () => ({
   createDocumentVersion: (...args: unknown[]) => createDocumentVersionMock(...args),
+  createAuthoredVersion: (...args: unknown[]) => createAuthoredVersionMock(...args),
 }));
 
 const NETWORK_MESSAGE =
@@ -319,5 +321,53 @@ describe("DocumentVersionUploadForm — 화면 재진입 (Activity, §9.2)", () 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(submitButton()).toBeEnabled();
     expect(fileInput().files).toHaveLength(0);
+  });
+});
+
+describe("DocumentVersionUploadForm 직접 작성 (SPEC-21)", () => {
+  beforeEach(() => {
+    createDocumentVersionMock.mockReset();
+    createAuthoredVersionMock.mockReset();
+    onUploaded.mockReset();
+    onConflict.mockReset();
+  });
+
+  it("AC-AUTH-14: 직접 작성으로 본문·변경사항을 보내고, 성공하면 입력을 비운다. 방식을 바꿔도 입력은 유지된다", async () => {
+    createAuthoredVersionMock.mockResolvedValueOnce(updated(2));
+    renderForm();
+    const file = pdf();
+    fireEvent.change(fileInput(), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "직접 작성" }));
+    fireEvent.change(screen.getByLabelText("새 버전 본문"), { target: { value: "수정한 본문" } });
+    fireEvent.click(screen.getByRole("button", { name: "파일 업로드" }));
+    expect(screen.getByText("v2.pdf")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "직접 작성" }));
+    expect(screen.getByLabelText("새 버전 본문")).toHaveValue("수정한 본문");
+    fireEvent.change(screen.getByLabelText("직전 버전 대비 변경사항 (선택)"), { target: { value: "2장 보완" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "새 버전 등록" }));
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalled());
+    expect(createAuthoredVersionMock).toHaveBeenCalledWith("7", "3", "수정한 본문", "2장 보완");
+    expect(createDocumentVersionMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "파일 업로드" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("AC-AUTH-15: 빈 본문은 요청하지 않고, 409(확정됨)는 문구와 재조회, 400 body는 본문 아래에 표시한다", async () => {
+    renderForm();
+    fireEvent.click(screen.getByRole("button", { name: "직접 작성" }));
+    fireEvent.click(screen.getByRole("button", { name: "새 버전 등록" }));
+    expect(screen.getByText("본문을 입력해 주세요.")).toBeInTheDocument();
+    expect(createAuthoredVersionMock).not.toHaveBeenCalled();
+
+    createAuthoredVersionMock.mockRejectedValueOnce(new ApiError("http", 400, "VALIDATION_FAILED", "x", [{ field: "body", message: "본문이 너무 깁니다." }]));
+    fireEvent.change(screen.getByLabelText("새 버전 본문"), { target: { value: "본문" } });
+    fireEvent.click(screen.getByRole("button", { name: "새 버전 등록" }));
+    expect(await screen.findByText("본문이 너무 깁니다.")).toBeInTheDocument();
+
+    createAuthoredVersionMock.mockRejectedValueOnce(new ApiError("http", 409, "DOCUMENT_STATUS_CONFLICT", "x", []));
+    fireEvent.click(screen.getByRole("button", { name: "새 버전 등록" }));
+    await waitFor(() => expect(onConflict).toHaveBeenCalled());
+    expect(screen.getByRole("alert")).toHaveTextContent("최종 확정된 문서에는 새 버전을 등록할 수 없습니다.");
   });
 });

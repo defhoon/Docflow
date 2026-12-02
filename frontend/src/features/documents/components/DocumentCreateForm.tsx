@@ -8,24 +8,37 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { CharCount } from "@/components/ui/CharCount";
 import { Field, Input, Textarea } from "@/components/ui/Field";
 import { FileDropzone } from "@/components/ui/FileDropzone";
+import { Segmented } from "@/components/ui/Tabs";
 import { UploadProgressBar } from "@/components/ui/UploadProgress";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { isUnauthenticated } from "@/features/projects/errors";
 import { ApiError, type UploadProgress } from "@/lib/api-client";
 
-import { createDocument } from "../api";
+import { createAuthoredDocument, createDocument } from "../api";
 import { uploadFailureMessage } from "../errors";
 import {
+  BODY_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
   type DocumentFieldErrors,
   FILE_ACCEPT,
   MESSAGES,
+  validateAuthoredBody,
   validateDocumentInput,
   validateFile,
   VERSION_NOTE_MAX_LENGTH,
 } from "../validation";
 
-const FIELDS = ["title", "description", "versionNote", "file"] as const;
+const FIELDS = ["title", "description", "versionNote", "file", "body"] as const;
+
+type FieldErrors = DocumentFieldErrors & { body?: string };
+
+/** 등록 방식 (SPEC-21): 파일 업로드 / 직접 작성(서버가 PDF 생성). */
+export type CreateMode = "upload" | "write";
+
+const MODE_ITEMS: { key: CreateMode; label: string }[] = [
+  { key: "upload", label: "파일 업로드" },
+  { key: "write", label: "직접 작성" },
+];
 
 /** 제목 최대 글자 수(코드 포인트, SPEC-03). 파일 이름으로 채울 때 넘지 않게 자른다. */
 const TITLE_MAX = 200;
@@ -38,14 +51,17 @@ export function titleFromFilename(name: string): string {
 }
 
 /**
- * 문서 등록 폼 (SPEC-03 §8.3, SPEC-09, SPEC-19). 파일을 먼저 고르면 파일 이름으로 제목을 채운다(직접 고친 제목은 파일을 바꿔도
- * 유지). 설명·초기 버전 내용은 선택 입력으로 접어 둔다. 제목·설명·초기 버전 내용·파일을 `FormData` 요청 하나로 보내며 업로드
- * 진행률을 보여 준다. 실패하면 입력값을 그대로 유지하고 다시 시도할 수 있다.
+ * 문서 등록 폼 (SPEC-03 §8.3, SPEC-09, SPEC-19, SPEC-21). 등록 방식은 "파일 업로드 | 직접 작성"이며, 방식을 바꿔도 양쪽 입력은
+ * 모두 유지된다(제목·설명·초기 버전 내용은 공통). 업로드 방식은 파일을 먼저 고르면 파일 이름으로 제목을 채운다(직접 고친 제목은
+ * 파일을 바꿔도 유지)며 `FormData`로 보내고 진행률을 보여 준다. 직접 작성 방식은 본문을 JSON으로 보내고 서버가 PDF를 만든다.
+ * 실패하면 입력값을 그대로 유지하고 다시 시도할 수 있다.
  */
 export function DocumentCreateForm() {
   const { projectId } = useParams<{ projectId: string }>();
   const router = useRouter();
   const { refresh } = useAuth();
+  const [mode, setMode] = useState<CreateMode>("upload");
+  const [body, setBody] = useState("");
   const [title, setTitle] = useState("");
   // 제목 출처: 파일 이름으로 채움(auto) / 사용자가 직접 입력(user) / 비어 있음(empty)
   const [titleSource, setTitleSource] = useState<"auto" | "user" | "empty">("empty");
@@ -56,7 +72,7 @@ export function DocumentCreateForm() {
   const [file, setFile] = useState<File | null>(null);
   // 파일 입력은 코드로 값을 비울 수 없으므로 key를 바꿔 다시 마운트한다.
   const [fileInputKey, setFileInputKey] = useState(0);
-  const [fieldErrors, setFieldErrors] = useState<DocumentFieldErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [projectNotFound, setProjectNotFound] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -70,6 +86,8 @@ export function DocumentCreateForm() {
   const resetForm = useCallback(() => {
     submittingRef.current = false;
     setSubmitting(false);
+    setMode("upload");
+    setBody("");
     setTitle("");
     setTitleSource("empty");
     setOptionalOpen(false);
@@ -115,12 +133,21 @@ export function DocumentCreateForm() {
       return;
     }
     setFormError(null);
-    const { value, errors } = validateDocumentInput(title, description, file, versionNote);
+    const { value, errors: baseErrors } = validateDocumentInput(title, description, file, versionNote);
+    const errors: FieldErrors = { ...baseErrors };
+    const bodyResult = validateAuthoredBody(body);
+    if (mode === "write") {
+      // 직접 작성은 파일이 필요 없고 본문이 필수다.
+      delete errors.file;
+      if (bodyResult.error) {
+        errors.body = bodyResult.error;
+      }
+    }
     setFieldErrors(errors);
     if (errors.description || errors.versionNote) {
       setOptionalOpen(true);
     }
-    if (Object.keys(errors).length > 0 || !file) {
+    if (Object.keys(errors).length > 0 || (mode === "upload" && !file)) {
       return;
     }
 
@@ -128,7 +155,10 @@ export function DocumentCreateForm() {
     setSubmitting(true);
     setProgress(null);
     try {
-      const created = await createDocument(projectId, { ...value, file }, setProgress);
+      const created =
+        mode === "write"
+          ? await createAuthoredDocument(projectId, { ...value, body: bodyResult.value })
+          : await createDocument(projectId, { ...value, file: file as File }, setProgress);
       if (visibleRef.current) {
         // 이동하는 동안 다시 제출되지 않도록 제출 상태를 유지하고, 화면이 숨겨질 때 초기화한다.
         resetOnHideRef.current = true;
@@ -160,7 +190,7 @@ export function DocumentCreateForm() {
       return;
     }
     if (error instanceof ApiError && error.status === 400 && error.fieldErrors.length > 0) {
-      const serverErrors: DocumentFieldErrors = {};
+      const serverErrors: FieldErrors = {};
       const unmatched: string[] = [];
       for (const fieldError of error.fieldErrors) {
         const field = FIELDS.find((name) => name === fieldError.field);
@@ -195,18 +225,37 @@ export function DocumentCreateForm() {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6" aria-busy={submitting}>
-      <FileDropzone
-        key={fileInputKey}
-        id="document-file"
-        label="파일"
-        hint="PDF, DOCX, XLSX, PPTX · 20MB 이하 · 이 파일이 v1이 됩니다"
-        accept={FILE_ACCEPT}
-        file={file}
-        disabled={submitting}
-        error={fieldErrors.file}
-        errorId="document-file-error"
-        onFile={handleFileChange}
-      />
+      <div className="flex flex-col gap-2">
+        <Segmented<CreateMode>
+          label="등록 방식"
+          items={MODE_ITEMS.map((item) => ({ ...item, disabled: submitting && item.key !== mode }))}
+          value={mode}
+          onChange={(next) => {
+            setMode(next);
+            setFormError(null);
+          }}
+          className="self-start"
+        />
+        <p className="text-xs text-ink-muted">
+          {mode === "upload"
+            ? "가지고 있는 파일을 그대로 v1으로 등록합니다."
+            : "제목과 본문을 입력하면 서버가 A4 PDF로 만들어 v1으로 등록합니다. 입력한 내용은 방식을 바꿔도 유지됩니다."}
+        </p>
+      </div>
+      {mode === "upload" && (
+        <FileDropzone
+          key={fileInputKey}
+          id="document-file"
+          label="파일"
+          hint="PDF, DOCX, XLSX, PPTX · 20MB 이하 · 이 파일이 v1이 됩니다"
+          accept={FILE_ACCEPT}
+          file={file}
+          disabled={submitting}
+          error={fieldErrors.file}
+          errorId="document-file-error"
+          onFile={handleFileChange}
+        />
+      )}
       <Field
         label="문서 제목"
         htmlFor="document-title"
@@ -227,9 +276,32 @@ export function DocumentCreateForm() {
           }}
           invalid={Boolean(fieldErrors.title)}
           aria-describedby={fieldErrors.title ? "document-title-error" : titleSource === "auto" ? "document-title-hint" : undefined}
-          placeholder="파일을 고르면 파일 이름으로 채워집니다"
+          placeholder={mode === "upload" ? "파일을 고르면 파일 이름으로 채워집니다" : "예: 3주차 회의록"}
         />
       </Field>
+      {mode === "write" && (
+        <Field
+          label="본문"
+          htmlFor="document-body"
+          error={fieldErrors.body}
+          errorId="document-body-error"
+          hint="줄바꿈과 빈 줄(문단 구분)이 그대로 PDF에 반영됩니다. 이미지·표·글자 서식은 지원하지 않습니다."
+          hintId="document-body-hint"
+          aside={<CharCount id="document-body-count" length={body.length} max={BODY_MAX_LENGTH} />}
+        >
+          <Textarea
+            id="document-body"
+            name="body"
+            rows={16}
+            value={body}
+            disabled={submitting}
+            onChange={(event) => setBody(event.target.value)}
+            invalid={Boolean(fieldErrors.body)}
+            aria-describedby={fieldErrors.body ? "document-body-error document-body-count" : "document-body-hint document-body-count"}
+            className="min-h-64"
+          />
+        </Field>
+      )}
       <details
         open={optionalOpen}
         onToggle={(event) => setOptionalOpen(event.currentTarget.open)}
@@ -300,11 +372,16 @@ export function DocumentCreateForm() {
           </Button>
         </div>
       )}
-      {submitting && <UploadProgressBar progress={progress} filename={file?.name} />}
+      {submitting && mode === "upload" && <UploadProgressBar progress={progress} filename={file?.name} />}
+      {submitting && mode === "write" && (
+        <p role="status" className="text-sm text-ink-muted">
+          PDF를 만들어 등록하는 중입니다...
+        </p>
+      )}
       <div className="flex flex-col-reverse gap-2 border-t border-line pt-5 sm:flex-row sm:justify-end">
         <ButtonLink href={`/projects/${projectId}`}>취소</ButtonLink>
         <Button type="submit" variant="primary" disabled={submitting}>
-          {submitting ? "등록 중..." : "문서 등록"}
+          {submitting ? "등록 중..." : mode === "write" ? "PDF로 만들어 등록" : "문서 등록"}
         </Button>
       </div>
     </form>

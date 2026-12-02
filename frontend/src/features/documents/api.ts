@@ -1,6 +1,6 @@
 import { apiRequest, type UploadProgress } from "@/lib/api-client";
 
-import type { CreateDocumentInput, DocumentDetail, DocumentSummary } from "./types";
+import type { CreateAuthoredDocumentInput, CreateDocumentInput, DocumentDetail, DocumentSummary } from "./types";
 
 function documentsPath(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/documents`;
@@ -22,6 +22,24 @@ export function createDocument(
   }
   form.append("file", input.file);
   return apiRequest<DocumentDetail>(documentsPath(projectId), { method: "POST", body: form, onUploadProgress });
+}
+
+/** 직접 작성한 본문으로 문서를 등록한다 (SPEC-21 §6.1). 서버가 PDF를 만들어 v1으로 저장한다. */
+export function createAuthoredDocument(projectId: string, input: CreateAuthoredDocumentInput): Promise<DocumentDetail> {
+  return apiRequest<DocumentDetail>(`${documentsPath(projectId)}/authored`, { method: "POST", body: input });
+}
+
+/** 직접 작성한 본문으로 새 버전을 등록한다 (SPEC-21 §6.2). PDF 제목은 문서 제목이다. */
+export function createAuthoredVersion(
+  projectId: string,
+  documentId: string,
+  body: string,
+  versionNote: string | null = null,
+): Promise<DocumentDetail> {
+  return apiRequest<DocumentDetail>(`${documentsPath(projectId)}/${encodeURIComponent(documentId)}/versions/authored`, {
+    method: "POST",
+    body: { body, versionNote },
+  });
 }
 
 /** 서버 정렬(`created_at DESC, id DESC`)을 그대로 사용한다. */

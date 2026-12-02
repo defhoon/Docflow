@@ -29,6 +29,8 @@ public enum ErrorCode {
 	DOCUMENT_FILE_UNAVAILABLE(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 불러올 수 없습니다. 관리자에게 문의해 주세요."),
 	DOCUMENT_PREVIEW_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "미리보기를 만들 수 없습니다. 원본 파일을 내려받아 확인해 주세요."),
 	DOCUMENT_PREVIEW_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 미리보기를 사용할 수 없습니다. 원본 파일을 내려받아 확인해 주세요."),
+	DOCUMENT_GENERATION_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "지금은 PDF를 만드는 요청이 많습니다. 잠시 후 다시 시도해 주세요."),
+	DOCUMENT_GENERATION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "PDF를 만들지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일은 20MB 이하만 업로드할 수 있습니다."),
 	AI_NOT_AVAILABLE(HttpStatus.CONFLICT, "지금은 AI 기능을 사용할 수 없습니다. 관리자에게 문의해 주세요."),
 	AI_CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "AI 기능을 켜려면 외부 전송 안내에 동의해야 합니다."),
