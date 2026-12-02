@@ -1,0 +1,7 @@
+allprojects {
+    afterEvaluate { p ->
+        if (p.extensions.findByName('java') != null) {
+            p.java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+}
