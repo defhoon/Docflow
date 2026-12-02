@@ -42,6 +42,8 @@ public class AnthropicLlmClient implements LlmClient {
 
 	private final boolean refusalFallback;
 
+	private final String effort;
+
 	public AnthropicLlmClient(AiProperties properties) {
 		this.client = AnthropicOkHttpClient.builder()
 			.apiKey(properties.apiKey())
@@ -49,10 +51,15 @@ public class AnthropicLlmClient implements LlmClient {
 			.maxRetries(0)
 			.build();
 		this.refusalFallback = properties.refusalFallback();
+		this.effort = properties.effort();
 	}
 
-	@Override
-	public LlmResponse complete(LlmRequest request) throws LlmException {
+	/**
+	 * 요청 본문을 만든다(#82). 구조화 출력(JSON Schema)과 사고 깊이({@code output_config.effort})를 함께 지정하고, 설정에
+	 * 따라 거부 시 서버 측 대체 모델({@code fallbacks: "default"})을 켠다. thinking·temperature·강제 tool_choice는 보내지
+	 * 않는다(Claude Sonnet 5.5 이후 모델에서 거부되는 형식).
+	 */
+	static MessageCreateParams buildParams(LlmRequest request, boolean refusalFallback, String effort) {
 		JsonOutputFormat.Schema.Builder schema = JsonOutputFormat.Schema.builder();
 		for (Map.Entry<String, Object> entry : request.jsonSchema().entrySet()) {
 			schema.putAdditionalProperty(entry.getKey(), JsonValue.from(entry.getValue()));
@@ -62,14 +69,22 @@ public class AnthropicLlmClient implements LlmClient {
 			.maxTokens(request.maxTokens())
 			.system(request.system())
 			.addUserMessage(request.user())
-			.outputConfig(OutputConfig.builder().format(JsonOutputFormat.builder().schema(schema.build()).build()).build());
-		if (this.refusalFallback) {
+			.outputConfig(OutputConfig.builder()
+				.format(JsonOutputFormat.builder().schema(schema.build()).build())
+				.effort(OutputConfig.Effort.of(effort))
+				.build());
+		if (refusalFallback) {
 			params.putAdditionalHeader("anthropic-beta", FALLBACK_BETA)
 				.putAdditionalBodyProperty("fallbacks", JsonValue.from("default"));
 		}
+		return params.build();
+	}
+
+	@Override
+	public LlmResponse complete(LlmRequest request) throws LlmException {
 		Message message;
 		try {
-			message = this.client.messages().create(params.build());
+			message = this.client.messages().create(buildParams(request, this.refusalFallback, this.effort));
 		}
 		catch (RateLimitException | InternalServerException | RequestTimeoutException ex) {
 			// 429, 5xx(과부하·일시 중단·게이트웨이 시간 초과 포함), 408
