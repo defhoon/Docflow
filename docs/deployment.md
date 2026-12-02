@@ -106,7 +106,10 @@
 | backend | `DOCFLOW_AI_ENABLED` | 생략(기본 false). AI 기능 사용 승인 후에만 `true` (SPEC-11) | |
 | backend | `ANTHROPIC_API_KEY` | Claude API 키. AI를 켤 때만 | ✔ Sealed |
 | backend | `DOCFLOW_AI_MODEL` | 생략(기본 `claude-sonnet-5-5`) | |
-| backend | `DOCFLOW_AI_MONTHLY_BUDGET_USD` / `DOCFLOW_AI_PROJECT_DAILY_CALLS` / `DOCFLOW_AI_GLOBAL_DAILY_CALLS` | 생략(기본 20 / 50 / 300). 비용 상한 조정 시 | |
+| backend | `DOCFLOW_AI_MONTHLY_BUDGET_USD` / `DOCFLOW_AI_PROJECT_DAILY_CALLS` / `DOCFLOW_AI_GLOBAL_DAILY_CALLS` | 생략(기본 5 / 20 / 50, 초기 운영 기준 #82). 비용 상한 조정 시 | |
+| backend | `DOCFLOW_AI_EFFORT` | 생략(기본 `medium`). 요약 품질이 부족할 때만 `high` (#82) | |
+| backend | `DOCFLOW_AI_INPUT_PRICE_PER_MTOK` / `DOCFLOW_AI_OUTPUT_PRICE_PER_MTOK` | 생략(기본 2.0 / 10.0, Sonnet 5.5). 모델을 바꾸면 그 모델 단가로 함께 바꾼다 | |
+| backend | `DOCFLOW_AI_REFUSAL_FALLBACK` | 생략(기본 true). 서버 측 대체를 지원하지 않는 모델(예: Haiku 5.5)로 바꾸면 `false` | |
 | frontend | `BACKEND_URL` | `http://${{backend.RAILWAY_PRIVATE_DOMAIN}}:8080` 또는 `http://backend.railway.internal:8080` | |
 
 AI 기능은 서비스 스위치(`DOCFLOW_AI_ENABLED`)와 키가 모두 있어야 프로젝트 Owner가 켤 수 있다(기본 모든 프로젝트 꺼짐). 월 비용 상한은 앱이 추정한 값이므로 Anthropic Console의 사용량 한도(spend limit)도 함께 설정한다. 처음 켤 때는 한 프로젝트에서 문서 1건으로 동작·비용을 확인한다(유료 호출, 사용자 승인 후).

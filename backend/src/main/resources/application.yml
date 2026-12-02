@@ -69,14 +69,17 @@ docflow:
     request-timeout: ${DOCFLOW_AI_REQUEST_TIMEOUT:180s}
     max-attempts: 3
     retry-delay: 30s
-    project-daily-calls: ${DOCFLOW_AI_PROJECT_DAILY_CALLS:50}
-    global-daily-calls: ${DOCFLOW_AI_GLOBAL_DAILY_CALLS:300}
+    # 초기 운영 기준(#82): 프로젝트 하루 20회, 전체 하루 50회, 월 5 USD
+    project-daily-calls: ${DOCFLOW_AI_PROJECT_DAILY_CALLS:20}
+    global-daily-calls: ${DOCFLOW_AI_GLOBAL_DAILY_CALLS:50}
     # 서비스 전체 월 추정 비용 상한(USD). 아래 단가로 계산한 추정치이며 청구 금액과 다를 수 있다.
-    monthly-budget-usd: ${DOCFLOW_AI_MONTHLY_BUDGET_USD:20}
+    monthly-budget-usd: ${DOCFLOW_AI_MONTHLY_BUDGET_USD:5}
     input-price-per-mtok: ${DOCFLOW_AI_INPUT_PRICE_PER_MTOK:2.0}
     output-price-per-mtok: ${DOCFLOW_AI_OUTPUT_PRICE_PER_MTOK:10.0}
     stale-after: 15m
     refusal-fallback: ${DOCFLOW_AI_REFUSAL_FALLBACK:true}
+    # 사고 깊이(low|medium|high|xhigh|max). 요약은 medium으로 충분하다(#82).
+    effort: ${DOCFLOW_AI_EFFORT:medium}
     worker:
       poll-interval-ms: 5000
       initial-delay-ms: 10000
