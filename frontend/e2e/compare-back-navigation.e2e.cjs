@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- 실행 환경의 playwright를 쓰는 Node 스크립트(CommonJS) */
 // #81 회귀 검증(실제 브라우저): 문서 상세 → 버전 비교 → 뒤로 가기.
 // 실행: 실제 Backend·Frontend를 띄운 뒤
 //   E2E_APP=http://127.0.0.1:3000 E2E_EMAIL=... E2E_PASSWORD=... E2E_ACTIVE_DOC=/projects/1/documents/4 \
