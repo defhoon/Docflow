@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api-client";
@@ -30,10 +30,11 @@ vi.mock("@/features/documents/version-files", () => ({
 }));
 const fetchAiSettings = vi.fn();
 const fetchChangeSummary = vi.fn();
+const requestChangeSummary = vi.fn();
 vi.mock("@/features/analysis/api", () => ({
   fetchAiSettings: (...args: unknown[]) => fetchAiSettings(...args),
   fetchChangeSummary: (...args: unknown[]) => fetchChangeSummary(...args),
-  requestChangeSummary: vi.fn(),
+  requestChangeSummary: (...args: unknown[]) => requestChangeSummary(...args),
 }));
 // PDF 그리기는 PdfComparison 테스트에서 검증한다. 여기서는 전달되는 값만 본다.
 const pdfProps = vi.fn();
@@ -157,12 +158,17 @@ describe("VersionCompare 집중 모드 (SPEC-12, SPEC-17)", () => {
     expect(replace).toHaveBeenCalledWith("/projects/7/documents/3/compare?base=1&target=2&mode=text");
   });
 
-  it("AC-CW-06: AI가 꺼져 있으면 AI 변경 요약 탭이 없고, 켜져 있으면 요약의 변경 번호로 이동한다", async () => {
+  it("AC-CW-06 (#91): AI를 쓸 수 없어도 AI 변경 요약 탭에 준비 중 안내를 보여 주고, 켜져 있으면 요약의 변경 번호로 이동한다", async () => {
     fetchComparison.mockResolvedValue(response);
     const { unmount } = render(<VersionCompare />);
     await screen.findByRole("list", { name: "변경 목록" });
-    await waitFor(() => expect(fetchAiSettings).toHaveBeenCalled());
-    expect(screen.queryByRole("tab", { name: "AI 변경 요약" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 변경 요약" }));
+    expect(await screen.findByText("AI 요약 기능은 현재 준비 중입니다.")).toBeInTheDocument();
+    expect(screen.getByText("비교 결과의 변경 목록을 AI가 문장으로 요약합니다.")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "AI 변경 요약 만들기" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(requestChangeSummary).not.toHaveBeenCalled();
     unmount();
 
     fetchAiSettings.mockResolvedValue({ enabled: true, available: true });

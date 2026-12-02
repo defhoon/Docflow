@@ -239,20 +239,22 @@ function CompareBody({ projectId, documentId, data, mode, onMode }: {
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelWidth, setPanelWidth] = useState(PANEL.initial);
   const [mobileTab, setMobileTab] = useState<MobileTab>("target");
-  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  // undefined: 불러오는 중, null: 불러오지 못함(AI를 쓸 수 없는 것으로 표시)
+  const [aiSettings, setAiSettings] = useState<AiSettings | null | undefined>(undefined);
   const summary = useChangeSummary(projectId, documentId, data.base.versionNumber, data.target.versionNumber);
 
   useEffect(() => {
     let active = true;
-    fetchAiSettings(projectId).then((value) => active && setAiSettings(value), () => undefined);
+    fetchAiSettings(projectId).then((value) => active && setAiSettings(value), () => active && setAiSettings(null));
     return () => {
       active = false;
     };
   }, [projectId]);
 
-  const summaryCompleted = summary.state.kind === "ready" && summary.state.value.status === "COMPLETED";
   const summarySupported = summary.state.kind !== "ready" || summary.state.value.supported;
-  const aiVisible = summarySupported && (Boolean(aiSettings?.enabled && aiSettings.available) || summaryCompleted);
+  // AI 변경 요약 탭은 지원 형식(PDF)이면 항상 표시한다(#91). AI를 쓸 수 없으면 탭 안에 "준비 중" 안내를 보여 준다.
+  const aiVisible = summarySupported;
+  const aiAvailable = aiSettings === undefined ? undefined : Boolean(aiSettings?.available);
   const activeTab: PanelTab = panelTab === "ai" && !aiVisible ? "changes" : panelTab;
 
   const filtered = filter === "ALL" ? changes : changes.filter((change) => change.type === filter);
@@ -366,6 +368,7 @@ function CompareBody({ projectId, documentId, data, mode, onMode }: {
             </p>
             <ChangeSummaryView
               plain
+              aiAvailable={aiAvailable}
               summary={summary}
               onGoToChange={(id) => {
                 const change = changes.find((item) => item.id === id);
