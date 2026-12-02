@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { Activity } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CompareResponse } from "../types";
@@ -119,4 +120,42 @@ describe("PdfComparison (SPEC-13)", () => {
     expect(Element.prototype.scrollTo).not.toHaveBeenCalled();
     expect(document.querySelector("[id^='pdf-target-change-3']")).toBeNull();
   });
+
+  it("#81: 비교 화면이 숨겨졌다 다시 보여도 해제한 PDF로 그리지 않고 새로 불러온다", async () => {
+    const states: { destroyed: boolean }[] = [];
+    openPdf.mockImplementation(() => {
+      const state = { destroyed: false };
+      states.push(state);
+      return fakePdf().pdf.getPage().then((p) => ({
+        pdf: {
+          numPages: 1,
+          getPage: () =>
+            Promise.resolve({
+              ...p,
+              render: () => {
+                if (state.destroyed) {
+                  throw new TypeError("Cannot read properties of null (reading 'sendWithPromise')");
+                }
+                return { promise: Promise.resolve(), cancel: vi.fn() };
+              },
+            }),
+        },
+        close: () => (state.destroyed = true),
+      }));
+    });
+    const view = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <PdfComparison projectId="7" documentId="3" data={data} activeChangeId={null} onSelectChange={vi.fn()} />
+      </Activity>
+    );
+    const { rerender } = render(view("visible"));
+    await screen.findAllByRole("button", { name: /쪽\)/ });
+    rerender(view("hidden"));
+    expect(states.every((state) => state.destroyed)).toBe(true);
+    rerender(view("visible"));
+    await screen.findAllByRole("button", { name: /쪽\)/ });
+    expect(openPdf).toHaveBeenCalledTimes(4);
+    expect(states.slice(2).every((state) => !state.destroyed)).toBe(true);
+  });
 });
+

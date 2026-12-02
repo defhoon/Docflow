@@ -111,7 +111,13 @@ function PdfPage({ page, side, highlights, showHighlights, scale, rotation, acti
     const renderViewport = page.getViewport({ scale: scale * ratio, rotation: (page.rotate + rotation) % 360 });
     canvas.width = Math.floor(renderViewport.width);
     canvas.height = Math.floor(renderViewport.height);
-    const task = page.render({ canvas, viewport: renderViewport });
+    let task: ReturnType<PDFPageProxy["render"]>;
+    try {
+      task = page.render({ canvas, viewport: renderViewport });
+    } catch {
+      // 문서가 이미 해제된 경우(화면 전환 중 등) 이 페이지만 그리지 않는다. 상위가 새 문서로 다시 그린다(#81).
+      return;
+    }
     task.promise.catch(() => undefined);
     return () => task.cancel();
   }, [visible, page, scale, rotation]);

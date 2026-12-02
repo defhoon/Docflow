@@ -99,6 +99,9 @@ export function PdfDocumentViewer({ projectId, documentId, version, pageRequest 
     return () => {
       controller.abort();
       close?.();
+      // cacheComponents는 다른 화면으로 이동할 때 이 화면을 언마운트하지 않고 <Activity>로 숨기며 effect를 정리한다.
+      // 방금 해제(destroy)한 PDF를 상태에 남기면 다시 보일 때 해제된 문서로 그리다 예외가 난다(#81). 내 결과만 비운다.
+      setResult((current) => (current?.key === requestKey ? null : current));
     };
   }, [projectId, documentId, versionNumber, requestKey, refresh]);
 
